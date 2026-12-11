@@ -1,0 +1,17 @@
+{
+  "purpose": "Synthetic test fixture only. Do not treat these products, prices, ratings, or stock levels as production data.",
+  "testOnly": true,
+  "currencyCode": "USD",
+  "products": [
+    {"id": 101, "name": "Demo Wireless Headphones", "price": 199.99, "stock": 25, "category": "Electronics", "rating": 4.5},
+    {"id": 102, "name": "Demo Mechanical Keyboard", "price": 89.99, "stock": 40, "category": "Electronics", "rating": 4.7},
+    {"id": 103, "name": "Demo Ultra-Wide Monitor", "price": 499.99, "stock": 10, "category": "Electronics", "rating": 4.8},
+    {"id": 104, "name": "Demo Ergonomic Chair", "price": 249.99, "stock": 15, "category": "Furniture", "rating": 4.3},
+    {"id": 105, "name": "Demo Adjustable Desk", "price": 379.00, "stock": 8, "category": "Furniture", "rating": 4.6},
+    {"id": 106, "name": "Demo Insulated Bottle", "price": 24.50, "stock": 100, "category": "Accessories", "rating": 4.9},
+    {"id": 107, "name": "Demo Leather Backpack", "price": 120.00, "stock": 30, "category": "Accessories", "rating": 4.4},
+    {"id": 108, "name": "Demo Sci-Fi Novel", "price": 16.99, "stock": 75, "category": "Books", "rating": 4.8},
+    {"id": 109, "name": "Demo Python Guide", "price": 45.00, "stock": 50, "category": "Books", "rating": 4.2},
+    {"id": 110, "name": "Demo USB-C Hub (Out of Stock)", "price": 129.99, "stock": 0, "category": "Electronics", "rating": 4.1}
+  ]
+}
