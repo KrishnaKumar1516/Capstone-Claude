@@ -65,7 +65,14 @@ class SDLCServerHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         content_length = int(self.headers.get('Content-Length', 0))
         body = self.rfile.read(content_length)
-        data = json.loads(body.decode('utf-8')) if body else {}
+        try:
+            data = json.loads(body.decode('utf-8')) if body else {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self.send_json(400, {
+                "detail": "Request body must contain valid JSON",
+                "code": "INVALID_REQUEST"
+            })
+            return
 
         if self.path == "/api/cart":
             product_id = data.get("product_id")

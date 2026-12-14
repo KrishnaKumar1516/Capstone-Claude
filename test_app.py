@@ -50,6 +50,20 @@ class StoreApiTests(unittest.TestCase):
             with error:
                 return error.code, json.loads(error.read())
 
+    def request_raw(self, path: str, body: bytes):
+        request = Request(
+            self.base_url + path,
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=3) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as error:
+            with error:
+                return error.code, json.loads(error.read())
+
     def test_catalog_lists_fixture_categories_and_product_fields(self) -> None:
         status, response = self.request_json("/api/products")
 
@@ -129,6 +143,12 @@ class StoreApiTests(unittest.TestCase):
 
         self.assertEqual(status, 400)
         self.assertEqual(response["code"], "INVALID_QUANTITY")
+
+    def test_malformed_json_is_rejected(self) -> None:
+        status, response = self.request_raw("/api/cart", b"{invalid")
+
+        self.assertEqual(status, 400)
+        self.assertEqual(response["code"], "INVALID_REQUEST")
 
     def test_idempotency_key_reuses_successful_add(self) -> None:
         body = {
