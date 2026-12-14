@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 import app
-from tests.fake_store import FakeStore
+from fake_store import FakeStore
 
 
 class StoreApiTests(unittest.TestCase):
@@ -41,6 +41,20 @@ class StoreApiTests(unittest.TestCase):
             self.base_url + path,
             data=data,
             method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=3) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as error:
+            with error:
+                return error.code, json.loads(error.read())
+
+    def request_raw(self, path: str, body: bytes):
+        request = Request(
+            self.base_url + path,
+            data=body,
+            method="POST",
             headers={"Content-Type": "application/json"},
         )
         try:
@@ -130,6 +144,59 @@ class StoreApiTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(response["code"], "INVALID_QUANTITY")
 
+    def test_malformed_json_is_rejected(self) -> None:
+        status, response = self.request_raw("/api/cart", b"{invalid")
+
+        self.assertEqual(status, 400)
+        self.assertEqual(response["code"], "INVALID_REQUEST")
+
+    def test_idempotency_key_reuses_successful_add(self) -> None:
+        body = {
+            "product_id": 101,
+            "quantity": 2,
+            "idempotency_key": "add-101-2",
+        }
+        first_status, first_response = self.request_json(
+            "/api/cart", method="POST", body=body
+        )
+        second_status, second_response = self.request_json(
+            "/api/cart", method="POST", body=body
+        )
+        cart_status, cart = self.request_json("/api/cart")
+
+        self.assertEqual(first_status, 200)
+        self.assertEqual(second_status, 200)
+        self.assertEqual(second_response, first_response)
+        self.assertEqual(cart_status, 200)
+        self.assertEqual(cart["items"][0]["quantity"], 2)
+
+    def test_idempotency_key_conflict_does_not_change_cart(self) -> None:
+        first_status, _ = self.request_json(
+            "/api/cart",
+            method="POST",
+            body={
+                "product_id": 101,
+                "quantity": 2,
+                "idempotency_key": "add-101",
+            },
+        )
+        conflict_status, conflict_response = self.request_json(
+            "/api/cart",
+            method="POST",
+            body={
+                "product_id": 101,
+                "quantity": 3,
+                "idempotency_key": "add-101",
+            },
+        )
+        cart_status, cart = self.request_json("/api/cart")
+
+        self.assertEqual(first_status, 200)
+        self.assertEqual(conflict_status, 409)
+        self.assertEqual(conflict_response["code"], "IDEMPOTENCY_CONFLICT")
+        self.assertEqual(cart_status, 200)
+        self.assertEqual(cart["items"][0]["quantity"], 2)
+
     def test_unknown_product_failure_does_not_change_cart(self) -> None:
         status, response = self.request_json(
             "/api/cart",
@@ -165,6 +232,14 @@ class StoreApiTests(unittest.TestCase):
         self.assertIn("OUT_OF_STOCK", app.HTML_FRONTEND)
         self.assertIn("await loadCatalog()", app.HTML_FRONTEND)
         self.assertIn("Displaying the last confirmed cart.", app.HTML_FRONTEND)
+
+    def test_frontend_exposes_selected_quantity_pending_and_inline_error(self) -> None:
+        self.assertIn('type="number" min="1" max="${p.stock}" step="1"', app.HTML_FRONTEND)
+        self.assertIn("quantityInput.disabled = true", app.HTML_FRONTEND)
+        self.assertIn("button.disabled = true", app.HTML_FRONTEND)
+        self.assertIn("idempotency_key: createIdempotencyKey()", app.HTML_FRONTEND)
+        self.assertIn('id="add-error-${p.id}"', app.HTML_FRONTEND)
+        self.assertIn("errorElement.textContent", app.HTML_FRONTEND)
 
 
 if __name__ == "__main__":

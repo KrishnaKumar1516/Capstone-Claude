@@ -12,7 +12,7 @@ from typing import Iterator
 import app
 
 
-FIXTURE_PATH = Path(__file__).parent / "fixtures" / "dummy-data.json"
+FIXTURE_PATH = Path(__file__).parent / "dummy-data.json"
 
 
 class FakeStore:
@@ -25,6 +25,7 @@ class FakeStore:
     def reset(self) -> None:
         app.cart_db = []
         app.orders_db = []
+        app.idempotency_db = {}
 
     @contextmanager
     def installed(self) -> Iterator[None]:
@@ -36,6 +37,7 @@ class FakeStore:
         original_products = app.products_db
         original_cart = app.cart_db
         original_orders = app.orders_db
+        original_idempotency = app.idempotency_db
         app.products_db = copy.deepcopy(self.products)
         self.reset()
         try:
@@ -44,3 +46,4 @@ class FakeStore:
             app.products_db = original_products
             app.cart_db = original_cart
             app.orders_db = original_orders
+            app.idempotency_db = original_idempotency
