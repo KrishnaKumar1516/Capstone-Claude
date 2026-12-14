@@ -18,6 +18,7 @@ products_db = [
 
 cart_db = []
 orders_db = []
+idempotency_db = {}
 cart_lock = threading.Lock()
 
 class SDLCServerHandler(BaseHTTPRequestHandler):
@@ -69,11 +70,35 @@ class SDLCServerHandler(BaseHTTPRequestHandler):
         if self.path == "/api/cart":
             product_id = data.get("product_id")
             quantity = data.get("quantity", 1)
+            idempotency_key = data.get("idempotency_key")
+            if not isinstance(product_id, int) or isinstance(product_id, bool):
+                self.send_json(400, {"detail": "Product ID must be an integer", "code": "INVALID_PRODUCT"})
+                return
             if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
                 self.send_json(400, {"detail": "Quantity must be a positive integer", "code": "INVALID_QUANTITY"})
                 return
+            if idempotency_key is not None and (
+                not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            ):
+                self.send_json(400, {"detail": "Idempotency key must be a non-empty string", "code": "INVALID_IDEMPOTENCY_KEY"})
+                return
 
             with cart_lock:
+                if idempotency_key:
+                    completed = idempotency_db.get(idempotency_key)
+                    if completed:
+                        if (
+                            completed["product_id"] != product_id
+                            or completed["quantity"] != quantity
+                        ):
+                            self.send_json(409, {
+                                "detail": "Idempotency key was already used for a different request",
+                                "code": "IDEMPOTENCY_CONFLICT"
+                            })
+                            return
+                        self.send_json(200, completed["response"])
+                        return
+
                 product = next((p for p in products_db if p["id"] == product_id), None)
                 if not product:
                     self.send_json(404, {"detail": "Product not found", "code": "PRODUCT_NOT_FOUND"})
@@ -90,7 +115,14 @@ class SDLCServerHandler(BaseHTTPRequestHandler):
                     existing["quantity"] += quantity
                 else:
                     cart_db.append({"product_id": product_id, "quantity": quantity})
-                self.send_json(200, {"message": "Item added successfully", "cart_items_count": len(cart_db)})
+                response = {"message": "Item added successfully", "cart_items_count": len(cart_db)}
+                if idempotency_key:
+                    idempotency_db[idempotency_key] = {
+                        "product_id": product_id,
+                        "quantity": quantity,
+                        "response": response
+                    }
+                self.send_json(200, response)
 
         elif self.path == "/api/checkout":
             with cart_lock:
@@ -154,6 +186,9 @@ HTML_FRONTEND = """<!DOCTYPE html>
         button { background: #2563eb; color: white; border: none; padding: 8px 12px; border-radius: 5px; cursor: pointer; font-weight: 600; margin-top: 10px; }
         button:disabled { background: #64748b; cursor: not-allowed; }
         button:hover { background: #1d4ed8; }
+        .quantity-control { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+        .quantity-control input { width: 72px; padding: 6px; border: 1px solid #94a3b8; border-radius: 5px; }
+        .inline-error { color: #b91c1c; min-height: 1.25em; margin: 8px 0 0; font-size: 0.9rem; }
         pre { background: #0f172a; color: #38bdf8; padding: 15px; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
         .section-title { border-bottom: 2px solid #e2e8f0; padding-bottom: 8px; margin-top: 30px; color: #334155; }
     </style>
@@ -191,6 +226,13 @@ HTML_FRONTEND = """<!DOCTYPE html>
             }, null, 2);
         }
 
+        function createIdempotencyKey() {
+            if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+                return window.crypto.randomUUID();
+            }
+            return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        }
+
         async function loadCatalog() {
             const catalog = document.getElementById('catalog');
             try {
@@ -211,7 +253,14 @@ HTML_FRONTEND = """<!DOCTYPE html>
                             <div>
                                 <p style="font-size: 1.2rem; font-weight: bold; color: #16a34a;">$${Number(p.price).toFixed(2)}</p>
                                 ${available
-                                    ? `<button type="button" aria-label="Add ${name} to cart" onclick="addToCart(${p.id})">Add to Cart</button>`
+                                    ? `<div class="quantity-control">
+                                           <label for="quantity-${p.id}">Quantity</label>
+                                           <input id="quantity-${p.id}" type="number" min="1" max="${p.stock}" step="1" value="1"
+                                                  aria-label="Quantity for ${name}">
+                                       </div>
+                                       <button type="button" id="add-${p.id}" aria-label="Add ${name} to cart"
+                                               onclick="addToCart(${p.id}, this)">Add to Cart</button>
+                                       <p id="add-error-${p.id}" class="inline-error" role="alert" aria-live="polite"></p>`
                                     : `<button type="button" disabled aria-label="${name} is out of stock">Out of Stock</button>`}
                             </div>
                         </article>
@@ -234,14 +283,30 @@ HTML_FRONTEND = """<!DOCTYPE html>
             }
         }
 
-        async function addToCart(productId) {
+        async function addToCart(productId, button) {
+            const quantityInput = document.getElementById(`quantity-${productId}`);
+            const errorElement = document.getElementById(`add-error-${productId}`);
+            const quantity = Number(quantityInput.value);
+            if (!Number.isInteger(quantity) || quantity < 1 || quantity > Number(quantityInput.max)) {
+                errorElement.textContent = `Enter a whole quantity from 1 to ${quantityInput.max}.`;
+                return;
+            }
+
+            button.disabled = true;
+            quantityInput.disabled = true;
+            button.textContent = 'Adding...';
+            errorElement.textContent = '';
             let addAccepted = false;
             let unavailable = false;
             try {
                 const addRes = await fetch('/api/cart', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ product_id: productId, quantity: 1 })
+                    body: JSON.stringify({
+                        product_id: productId,
+                        quantity,
+                        idempotency_key: createIdempotencyKey()
+                    })
                 });
                 const addData = await addRes.json();
                 if (!addRes.ok) {
@@ -261,12 +326,19 @@ HTML_FRONTEND = """<!DOCTYPE html>
                     showActivity('out_of_stock', 'Out of stock. The item was not added to the cart.');
                     return;
                 }
+                errorElement.textContent = addAccepted
+                    ? 'The item may have been added, but the cart could not be refreshed.'
+                    : message;
                 showActivity(
                     addAccepted ? 'refresh_failed' : 'error',
                     addAccepted
                         ? 'The item may have been added, but the cart could not be refreshed. Displaying the last confirmed cart.'
                         : message
                 );
+            } finally {
+                button.disabled = false;
+                quantityInput.disabled = false;
+                button.textContent = 'Add to Cart';
             }
         }
 
